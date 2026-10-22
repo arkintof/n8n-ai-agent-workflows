@@ -1,0 +1,89 @@
+{
+  "name": "AI Workflow Error Alerts",
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Alert": {
+      "main": [
+        [
+          {
+            "node": "Send to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "60d60912-36a0-430a-b8ee-4dae9e508d37",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $json.execution || {};\nconst wf = $json.workflow || {};\nconst lastNode = e.lastNodeExecuted || 'unknown node';\nconst msg = e.error?.message || 'unknown error';\nreturn [{ json: {\n  text: `:rotating_light: n8n workflow failed: *${wf.name}*\\nNode: ${lastNode}\\nError: ${msg}\\nExecution: ${e.url || e.id || 'n/a'}`,\n  workflow: wf.name, node: lastNode, error: msg, execution_id: e.id, mode: e.mode\n} }];"
+      },
+      "id": "ff4ac94f-2320-464f-8b06-c68d4962b3b2",
+      "name": "Format Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/REPLACE/WITH/YOUR_WEBHOOK",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.text }) }}",
+        "options": {}
+      },
+      "id": "22b2bb9b-cd17-4490-84cf-f184de5014a4",
+      "name": "Send to Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## AI Workflow Error Alerts\nRuns whenever a workflow that points at it fails, and posts the workflow name, failing node, error message and execution link to Slack.\n\n1. Paste your Slack incoming-webhook URL into **Send to Slack** (or swap it for Telegram/Email).\n2. In each production workflow: Settings > Error workflow > **AI Workflow Error Alerts**.",
+        "height": 280,
+        "width": 360
+      },
+      "id": "082efe99-95d7-45a5-94f9-9e61d35b6372",
+      "name": "Read Me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        -20
+      ]
+    }
+  ]
+}

@@ -1,0 +1,188 @@
+{
+  "name": "LLM JSON Guard (fails loudly)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "llm-guard",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "3fa3fe86-7148-426c-b697-f719cbf5bc80",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "webhookId": "ff8fd498-98cc-4297-af87-cc68a009b136"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Edit these. Any OpenAI-compatible endpoint works (OpenAI, Groq, OpenRouter, Together, local Ollama /v1).\n// requiredFields: keys that must be present and non-empty in the model's JSON, or the run fails.\nreturn [{ json: { ...$input.first().json, baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', requiredFields: ['vendor', 'invoice_number', 'invoice_date', 'total', 'currency'] }, pairedItem: 0 }];"
+      },
+      "id": "8500afbc-513d-4410-b85f-0ca4ec5b02ec",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $json.body || $json;\nconst system = b.system || \"Extract structured data from invoice/receipt text. Use null when unknown; never guess. Return JSON: {vendor, invoice_number, invoice_date (YYYY-MM-DD), due_date, currency, subtotal, tax, total, line_items:[{description, qty, unit_price, amount}]}.\";\nreturn [{ pairedItem: 0, json: { baseUrl: $json.baseUrl, model: $json.model, requiredFields: $json.requiredFields, system, user: String(b.text || '') } }];"
+      },
+      "id": "feca2ffd-4a4d-4517-8523-e56a41e5c791",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.baseUrl }}/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $json.model, temperature: 0.2, max_tokens: 800, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: $json.system }, { role: 'user', content: $json.user } ] }) }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "c6b47300-3d32-409b-b2de-1c6a0778abf1",
+      "name": "LLM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "LLM API Key (Authorization: Bearer ...)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Fail loudly: throw on anything that isn't complete, valid JSON.\n// A thrown error marks the execution as failed, which fires the Error Workflow.\nconst res = $json;\n\n// Provider error hidden inside an HTTP 200\nif (res.error) throw new Error(`Provider returned an error inside a 200: ${res.error.message || JSON.stringify(res.error)}`);\nconst choice = res.choices?.[0];\nif (!choice) throw new Error('No choices in LLM response');\n\n// Truncated output\nif (choice.finish_reason === 'length') throw new Error('LLM output was truncated (finish_reason=length). Raise max_tokens or shorten the input.');\n\n// Empty output\nlet raw = (choice.message?.content || '').trim();\nif (!raw) throw new Error('LLM returned empty content');\n\n// Markdown fences are recoverable: strip them. Refusals and prose are not.\nraw = raw.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```$/, '');\nlet out;\ntry { out = JSON.parse(raw); } catch (e) { throw new Error(`LLM returned non-JSON: ${raw.slice(0, 120)}`); }\n\n// Required fields (set in Config)\nconst required = $('Build Prompt').first().json.requiredFields || [];\nconst missing = required.filter(k => out[k] === undefined || out[k] === null || out[k] === '');\nif (missing.length) throw new Error(`Missing required fields: ${missing.join(', ')}`);\n\n// Domain check: only runs when the fields exist. Add your own rules here.\nconst num = v => (typeof v === 'number' ? v : Number(v));\nif (out.subtotal != null && out.tax != null && out.total != null && Math.abs(num(out.subtotal) + num(out.tax) - num(out.total)) > 1)\n  throw new Error(`Totals don't add up: ${out.subtotal} + ${out.tax} != ${out.total}`);\n\nreturn [{ json: { result: out }, pairedItem: 0 }];\n"
+      },
+      "id": "01c51daf-cc61-4134-b269-9067508a85d1",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## LLM JSON Guard (fails loudly)\nPOST `{text, system?}`. The **Validate** node throws on provider errors inside a 200, empty or truncated output, refusals and non-JSON, missing required fields, and totals that don't add up. A thrown error marks the run as failed, so your Error Workflow fires instead of junk going downstream.\n\n1. Header Auth credential on **LLM** (`Authorization: Bearer YOUR_KEY`).\n2. Edit base URL, model and `requiredFields` in **Config**.\n3. Workflow Settings > Error workflow: pick **AI Workflow Error Alerts**.",
+        "height": 340,
+        "width": 380
+      },
+      "id": "4d3fff65-84db-4d22-a84f-43912ce05f1f",
+      "name": "Read Me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        100,
+        -40
+      ],
+      "height": 300
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.result) }}"
+      },
+      "id": "59dc4590-d8ad-42c7-9b90-97b0afa2e8bb",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
